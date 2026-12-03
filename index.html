@@ -1,0 +1,1184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Paste a finished chess game and Stockfish 19 grades every move in your browser.">
+<title>Post-Game Review</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: analysis desk — board and eval bar on the left, verdict + scoresheet on the right; stacks on phones */
+:root {
+  --bg: #eceff3;
+  --surface: #f9fafb;
+  --fg: #1b2129;
+  --muted: #5d6876;
+  --line: #d3d9e1;
+  --accent: #3d5a80;
+  --accent-soft: #dde6f1;
+  --graph-light: #f4f5f7;
+  --graph-dark: #39414c;
+  --sq-light: #dfe4ea;
+  --sq-dark: #7d8fa3;
+  --sq-hl: rgba(240, 200, 80, 0.55);
+  --c-best: #2f9457;
+  --c-excellent: #5aa86a;
+  --c-good: #7d9488;
+  --c-inaccuracy: #d4a024;
+  --c-mistake: #df7529;
+  --c-blunder: #cc3a3a;
+  --c-forced: #868d97;
+  --font-display: "Space Grotesk", "Helvetica Neue", Arial, sans-serif;
+  --font-body: "Inter", -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12161b; --surface: #1a2027; --fg: #e5e9ee; --muted: #97a2af; --line: #2b333d;
+    --accent: #8fb0d8; --accent-soft: #23303f; --graph-light: #d9dee5; --graph-dark: #2a313a;
+    --sq-light: #c9d1db; --sq-dark: #6b7d92; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #12161b; --surface: #1a2027; --fg: #e5e9ee; --muted: #97a2af; --line: #2b333d;
+  --accent: #8fb0d8; --accent-soft: #23303f; --graph-light: #d9dee5; --graph-dark: #2a313a;
+  --sq-light: #c9d1db; --sq-dark: #6b7d92; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+:root { padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); }
+body {
+  margin: 0;
+  background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 14px; line-height: 1.5;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 20px 32px;
+}
+.wrap { max-width: 1180px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+h1 { font-family: var(--font-display); font-weight: 700; font-size: 1.6rem; margin: 0; letter-spacing: -0.01em; text-wrap: balance; }
+h2 { font-family: var(--font-display); font-weight: 500; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin: 0 0 8px; }
+.top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; }
+.top p { margin: 0; color: var(--muted); max-width: 62ch; }
+
+.input-card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+textarea {
+  width: 100%; min-height: 84px; resize: vertical; font-family: var(--font-mono); font-size: 12.5px;
+  background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 10px;
+}
+textarea:focus-visible, button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.hint { color: var(--muted); font-size: 12.5px; flex: 1 1 260px; min-width: 0; }
+button, select {
+  font: inherit; font-weight: 500; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg);
+  padding: 7px 12px; cursor: pointer;
+}
+button:hover, select:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+button.primary:hover { filter: brightness(1.08); }
+button:disabled { opacity: 0.45; cursor: default; }
+.error { color: var(--c-blunder); font-weight: 500; font-size: 13px; }
+
+.desk { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+@media (max-width: 880px) { .desk { grid-template-columns: minmax(0, 1fr); } }
+
+.board-area { display: flex; flex-direction: column; gap: 10px; }
+.players { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; font-size: 14px; }
+.players .elo { color: var(--muted); font-weight: 400; font-family: var(--font-mono); font-size: 12px; }
+.board-row { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 8px; }
+.evalbar { position: relative; border-radius: 4px; overflow: hidden; background: var(--graph-dark); }
+.evalbar .fill { position: absolute; left: 0; right: 0; background: var(--graph-light); transition: height 0.35s ease; }
+.evalbar .num { position: absolute; left: 0; right: 0; text-align: center; font-family: var(--font-mono); font-size: 9.5px; font-weight: 600; z-index: 1; }
+.board {
+  position: relative; aspect-ratio: 1; max-width: 100%; container-type: inline-size;
+  display: grid; grid-template: repeat(8, 1fr) / repeat(8, 1fr); border-radius: 4px; overflow: hidden; user-select: none;
+}
+.sq { position: relative; display: flex; align-items: center; justify-content: center; }
+.sq.l { background: var(--sq-light); }
+.sq.d { background: var(--sq-dark); }
+.sq.hl::after { content: ""; position: absolute; inset: 0; background: var(--sq-hl); }
+.piece { position: relative; z-index: 1; font-size: 10.2cqw; line-height: 1; font-family: "Apple Symbols", "Segoe UI Symbol", "DejaVu Sans", "Noto Sans Symbols2", sans-serif; }
+.piece.w { color: #fbfbfb; -webkit-text-stroke: 0.25cqw #1a1a1a; paint-order: stroke fill; }
+.piece.b { color: #161616; -webkit-text-stroke: 0.15cqw #161616; }
+.coord { position: absolute; font-family: var(--font-mono); font-size: 2.1cqw; font-weight: 600; z-index: 1; opacity: 0.8; }
+.coord.rank { top: 0.5cqw; left: 0.6cqw; }
+.coord.file { bottom: 0.3cqw; right: 0.7cqw; }
+.sq.l .coord { color: var(--sq-dark); }
+.sq.d .coord { color: var(--sq-light); }
+.sq-badge {
+  position: absolute; top: 0.4cqw; right: 0.4cqw; z-index: 4; width: 4.6cqw; height: 4.6cqw; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center; color: #fff; font-family: var(--font-mono); font-weight: 600; font-size: 2.3cqw;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.35);
+}
+.arrows { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; }
+.board { touch-action: none; }
+.piece.movable { cursor: grab; }
+.piece.dragging { z-index: 6; pointer-events: none; cursor: grabbing; }
+.sq.sel::after { content: ""; position: absolute; inset: 0; background: rgba(90, 140, 210, 0.5); }
+.target-dot { position: absolute; width: 30%; height: 30%; border-radius: 50%; background: rgba(20, 30, 40, 0.3); z-index: 2; pointer-events: none; }
+.sq.capture::before { content: ""; position: absolute; inset: 4%; border-radius: 50%; border: 0.9cqw solid rgba(20, 30, 40, 0.32); z-index: 2; pointer-events: none; }
+.board-hint { padding-left: 34px; font-size: 12.5px; color: var(--muted); margin: 0; }
+.var-bar { display: flex; flex-direction: column; gap: 6px; padding-bottom: 10px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
+.var-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-family: var(--font-display); font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+.var-head button { text-transform: none; letter-spacing: 0; font-family: var(--font-body); font-size: 12.5px; padding: 4px 10px; }
+.var-moves { display: flex; flex-wrap: wrap; gap: 4px; }
+.var-moves .mv { width: auto; }
+.coach .play-best { align-self: flex-start; margin-top: 4px; }
+.controls { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; padding-left: 34px; }
+.controls button { padding: 8px 0; font-family: var(--font-mono); }
+
+.side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px; min-width: 0; }
+.progress { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; margin-top: 8px; }
+.progress > div { height: 100%; background: var(--accent); width: 0; transition: width 0.25s; }
+.status { font-size: 12.5px; color: var(--muted); }
+
+.summary table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.summary th, .summary td { padding: 4px 6px; text-align: center; }
+.summary th { font-weight: 600; font-size: 12.5px; }
+.summary td:first-child, .summary th:first-child { text-align: left; }
+.summary tr.acc td { font-family: var(--font-display); font-size: 1.7rem; font-weight: 700; padding-bottom: 8px; }
+.summary tr.acc td:first-child { font-family: var(--font-body); font-size: 13px; font-weight: 500; color: var(--muted); vertical-align: middle; }
+.summary td.cnt button { border: none; background: none; padding: 2px 10px; font-family: var(--font-mono); font-weight: 600; }
+.summary td.cnt button:hover:not(:disabled) { background: var(--accent-soft); }
+.summary td.cnt button:disabled { opacity: 0.35; }
+.cls-label { display: inline-flex; align-items: center; gap: 8px; }
+.badge {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; border-radius: 10px; padding: 0 4px;
+  color: #fff; font-family: var(--font-mono); font-weight: 600; font-size: 10.5px; flex: none;
+}
+
+.coach { display: flex; flex-direction: column; gap: 6px; min-height: 96px; }
+.coach .verdict { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; }
+.coach .verdict .badge { min-width: 26px; height: 26px; border-radius: 13px; font-size: 12px; }
+.coach .evaltag { margin-left: auto; font-family: var(--font-mono); font-size: 13px; padding: 2px 8px; border-radius: 6px; background: var(--accent-soft); }
+.coach p { margin: 0; color: var(--muted); }
+.coach .line { font-family: var(--font-mono); font-size: 12.5px; color: var(--fg); overflow-wrap: anywhere; }
+
+.graph svg { display: block; width: 100%; height: 110px; cursor: pointer; border-radius: 6px; }
+
+.moves { max-height: 300px; overflow-y: auto; border-top: 1px solid var(--line); }
+.moves table { width: 100%; border-collapse: collapse; font-family: var(--font-mono); font-size: 13px; }
+.moves td { padding: 2px 4px; }
+.moves td.num { color: var(--muted); width: 40px; text-align: right; padding-right: 8px; }
+.moves tr:nth-child(odd) { background: var(--bg); }
+.mv { display: flex; align-items: center; gap: 6px; width: 100%; border: none; background: none; padding: 3px 6px; border-radius: 6px; text-align: left; font-family: var(--font-mono); }
+.mv:hover { background: var(--accent-soft); }
+.mv.active { background: var(--accent); color: var(--surface); }
+.mv.base { box-shadow: inset 0 0 0 2px var(--accent); }
+.mv .badge { min-width: 18px; height: 18px; font-size: 9.5px; }
+
+footer { color: var(--muted); font-size: 12px; }
+footer a { color: var(--accent); }
+@media (prefers-reduced-motion: reduce) { .evalbar .fill, .progress > div { transition: none; } }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <div class="top">
+    <h1>Post-Game Review</h1>
+    <p>Paste a finished game and Stockfish grades every move, finds the turning points and shows what you should have played.</p>
+  </div>
+
+  <form class="input-card" id="input-form">
+    <label for="game-input" class="status">PGN of the game (full review) or a FEN (one position)</label>
+    <textarea id="game-input" spellcheck="false" placeholder="[Event &quot;Live Chess&quot;] ... 1. e4 e5 2. Nf3 ..."></textarea>
+    <div class="row">
+      <button type="submit" class="primary" id="review-button">Review game</button>
+      <select id="depth-select" aria-label="Analysis depth">
+        <option value="quick">Quick</option>
+        <option value="standard" selected>Standard</option>
+        <option value="deep">Deep</option>
+      </select>
+      <button type="button" id="sample-button">Load example game</button>
+      <span class="hint">On chess.com, open the finished game, click Share, choose PGN and copy it. A FEN only holds the final position, so the moves can't be graded from it.</span>
+    </div>
+    <div class="error" id="input-error" hidden></div>
+  </form>
+
+  <div class="desk">
+    <section class="board-area" aria-label="Board">
+      <div class="players"><span id="top-player"></span></div>
+      <div class="board-row">
+        <div class="evalbar" id="evalbar"><div class="fill" id="evalfill"></div><div class="num" id="evalnum"></div></div>
+        <div class="board" id="board"></div>
+      </div>
+      <div class="players"><span id="bottom-player"></span></div>
+      <div class="controls">
+        <button type="button" id="nav-first" aria-label="First move">|&lt;</button>
+        <button type="button" id="nav-prev" aria-label="Previous move">&lt;</button>
+        <button type="button" id="nav-next" aria-label="Next move">&gt;</button>
+        <button type="button" id="nav-last" aria-label="Last move">&gt;|</button>
+        <button type="button" id="nav-flip" aria-label="Flip board">Flip</button>
+      </div>
+      <p class="board-hint">Drag or click pieces to try your own moves. Stockfish evaluates your line as you go.</p>
+    </section>
+
+    <section class="side">
+      <div class="panel coach" id="coach" aria-live="polite"></div>
+      <div class="panel summary">
+        <h2 id="summary-title">Summary</h2>
+        <div id="summary"></div>
+        <div class="status" id="status"></div>
+        <div class="progress"><div id="progress-fill"></div></div>
+      </div>
+      <div class="panel graph">
+        <h2>Evaluation</h2>
+        <svg id="graph" role="img" aria-label="Evaluation graph; click to jump to a move"></svg>
+      </div>
+      <div class="panel">
+        <h2>Moves</h2>
+        <div class="moves" id="moves"></div>
+      </div>
+    </section>
+  </div>
+
+  <footer>Engine: <span id="engine-name">Stockfish 19</span> (stockfish.js by Nathan Rugg), running entirely in your browser. Stockfish is free software under the GPLv3: <a href="engine/COPYING.txt" target="_blank" rel="noopener">license</a>, <a href="https://github.com/nmrugg/stockfish.js/tree/v19.0.1" target="_blank" rel="noopener">engine source</a>, <a href="https://github.com/official-stockfish/Stockfish" target="_blank" rel="noopener">Stockfish project</a>. Arrow keys step through moves.</footer>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+<script>
+"use strict";
+
+const SAMPLE_PGN = `[Event "Paris Opera"]
+[Site "Paris FRA"]
+[Date "1858.??.??"]
+[White "Paul Morphy"]
+[Black "Duke Karl / Count Isouard"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 d6 3. d4 Bg4 4. dxe5 Bxf3 5. Qxf3 dxe5 6. Bc4 Nf6 7. Qb3 Qe7
+8. Nc3 c6 9. Bg5 b5 10. Nxb5 cxb5 11. Bxb5+ Nbd7 12. O-O-O Rd8 13. Rxd7 Rxd7
+14. Rd1 Qe6 15. Bxd7+ Nxd7 16. Qb8+ Nxb8 17. Rd8# 1-0`;
+
+const DEPTH_SETTINGS = {
+  quick: { depth: 12, movetimeMs: 500 },
+  standard: { depth: 16, movetimeMs: 1500 },
+  deep: { depth: 20, movetimeMs: 4000 },
+};
+
+// Thresholds are measured in lost winning chances (0–100 scale) for the player who moved.
+const MOVE_CLASSES = {
+  best:       { label: "Best",       symbol: "★",  color: "var(--c-best)" },
+  excellent:  { label: "Excellent",  symbol: "!",  color: "var(--c-excellent)" },
+  good:       { label: "Good",       symbol: "✓",  color: "var(--c-good)" },
+  inaccuracy: { label: "Inaccuracy", symbol: "?!", color: "var(--c-inaccuracy)" },
+  mistake:    { label: "Mistake",    symbol: "?",  color: "var(--c-mistake)" },
+  blunder:    { label: "Blunder",    symbol: "??", color: "var(--c-blunder)" },
+  forced:     { label: "Forced",     symbol: "□",  color: "var(--c-forced)" },
+};
+const MOVE_CLASS_ORDER = ["best", "excellent", "good", "inaccuracy", "mistake", "blunder", "forced"];
+
+const PIECE_GLYPHS = { k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟︎" };
+const FILES = "abcdefgh";
+
+// ---------- Engine ----------
+// The WebAssembly build is fast; the pure-JavaScript build is a slower fallback for browsers
+// where WebAssembly is unavailable or the .wasm file fails to load.
+const ENGINE_BUILDS = [
+  { name: "Stockfish 19 lite", scriptPath: "engine/stockfish-19-lite-single.js", needsWebAssembly: true },
+  { name: "Stockfish 19 (JavaScript fallback)", scriptPath: "engine/stockfish-19-asm.js", needsWebAssembly: false },
+];
+const ENGINE_START_TIMEOUT_MS = 20000;
+
+class StockfishWorkerEngine {
+  constructor() {
+    this.worker = null;
+    this.lineListener = null;
+    this.currentSearchPromise = null;
+    this.loadedBuildName = null;
+  }
+  async start() {
+    for (const engineBuild of ENGINE_BUILDS) {
+      if (engineBuild.needsWebAssembly && typeof WebAssembly !== "object") continue;
+      try {
+        await this.startBuild(engineBuild.scriptPath);
+        this.loadedBuildName = engineBuild.name;
+        return;
+      } catch (error) {
+        if (this.worker) this.worker.terminate();
+        this.worker = null;
+        this.lineListener = null;
+      }
+    }
+    throw new Error("no engine build could start");
+  }
+  async startBuild(scriptPath) {
+    this.worker = new Worker(scriptPath);
+    this.worker.onmessage = (event) => { if (this.lineListener) this.lineListener(String(event.data)); };
+    this.worker.onerror = () => { if (this.lineListener) this.lineListener("__error__"); };
+    let startTimeoutId;
+    const startTimeout = new Promise((resolve, reject) => {
+      startTimeoutId = setTimeout(() => reject(new Error("engine start timed out")), ENGINE_START_TIMEOUT_MS);
+    });
+    try {
+      await Promise.race([this.sendAndWaitFor("uci", "uciok"), startTimeout]);
+      this.worker.postMessage("setoption name Hash value 32");
+      await Promise.race([this.sendAndWaitFor("isready", "readyok"), startTimeout]);
+    } finally {
+      clearTimeout(startTimeoutId);
+    }
+  }
+  sendAndWaitFor(command, expectedLinePrefix) {
+    return new Promise((resolve, reject) => {
+      this.lineListener = (line) => {
+        if (line === "__error__") { reject(new Error("engine failed to load")); return; }
+        if (line.startsWith(expectedLinePrefix)) { this.lineListener = null; resolve(); }
+      };
+      this.worker.postMessage(command);
+    });
+  }
+  analyzePosition(fen, depth, movetimeMs) {
+    this.currentSearchPromise = new Promise((resolve, reject) => {
+      let latestScore = null;
+      let latestPrincipalVariation = [];
+      this.lineListener = (line) => {
+        if (line === "__error__") { reject(new Error("engine crashed")); return; }
+        if (line.startsWith("info") && line.includes(" score ") && !line.includes(" lowerbound") && !line.includes(" upperbound")) {
+          const scoreMatch = line.match(/ score (cp|mate) (-?\d+)/);
+          const multipvMatch = line.match(/ multipv (\d+)/);
+          if (scoreMatch && (!multipvMatch || multipvMatch[1] === "1")) {
+            latestScore = { type: scoreMatch[1], value: parseInt(scoreMatch[2], 10) };
+            const pvMatch = line.match(/ pv (.+)$/);
+            if (pvMatch) latestPrincipalVariation = pvMatch[1].trim().split(/\s+/);
+          }
+        } else if (line.startsWith("bestmove")) {
+          this.lineListener = null;
+          const bestMoveUci = line.split(/\s+/)[1];
+          resolve({ score: latestScore, bestMoveUci, principalVariation: latestPrincipalVariation });
+        }
+      };
+      this.worker.postMessage("position fen " + fen);
+      this.worker.postMessage(`go depth ${depth} movetime ${movetimeMs}`);
+    });
+    return this.currentSearchPromise;
+  }
+  async stopCurrentSearch() {
+    if (!this.currentSearchPromise || !this.lineListener) return;
+    this.worker.postMessage("stop");
+    try { await this.currentSearchPromise; } catch (error) { /* stopped search result is discarded */ }
+  }
+}
+
+// ---------- Evaluation math ----------
+function whiteWinChance(evaluation) {
+  if (!evaluation) return 50;
+  if (evaluation.type === "cp") {
+    return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * evaluation.value)) - 1);
+  }
+  if (evaluation.type === "mate") {
+    if (evaluation.value > 0) return 100;
+    if (evaluation.value < 0) return 0;
+    return evaluation.winner === "w" ? 100 : 0;
+  }
+  return 50;
+}
+function formatEvaluation(evaluation) {
+  if (!evaluation) return "…";
+  if (evaluation.type === "mate") {
+    if (evaluation.value === 0) return evaluation.winner === "w" ? "1-0" : "0-1";
+    return (evaluation.value > 0 ? "M" : "-M") + Math.abs(evaluation.value);
+  }
+  if (evaluation.type === "draw") return "½-½";
+  const pawns = evaluation.value / 100;
+  return (pawns > 0 ? "+" : "") + pawns.toFixed(1);
+}
+function moveAccuracyFromWinLoss(winChanceLoss) {
+  const accuracy = 103.1668 * Math.exp(-0.04354 * winChanceLoss) - 3.1669;
+  return Math.max(0, Math.min(100, accuracy));
+}
+function gameAccuracy(moveAccuracies) {
+  if (!moveAccuracies.length) return null;
+  const arithmeticMean = moveAccuracies.reduce((sum, value) => sum + value, 0) / moveAccuracies.length;
+  // The harmonic mean punishes a single blunder harder, matching how one bad move changes a game.
+  const harmonicMean = moveAccuracies.length / moveAccuracies.reduce((sum, value) => sum + 1 / Math.max(value, 1), 0);
+  return (arithmeticMean + harmonicMean) / 2;
+}
+
+// ---------- Parsing ----------
+const FEN_PATTERN = /^\s*([rnbqkpRNBQKP1-8]+\/){7}[rnbqkpRNBQKP1-8]+(\s+[wb](\s+(-|[KQkq]+)(\s+(-|[a-h][36])(\s+\d+\s+\d+)?)?)?)?\s*$/;
+
+function completeFen(rawFen) {
+  const fields = rawFen.trim().split(/\s+/);
+  const defaults = ["", "w", "-", "-", "0", "1"];
+  for (let index = fields.length; index < 6; index++) fields.push(defaults[index]);
+  return fields.join(" ");
+}
+function cleanPgnMovetext(pgnText) {
+  let cleaned = pgnText.replace(/\r/g, "");
+  cleaned = cleaned.replace(/\{[^}]*\}/g, " ");      // comments, including chess.com clock tags
+  cleaned = cleaned.replace(/;[^\n]*/g, " ");         // rest-of-line comments
+  cleaned = cleaned.replace(/\$\d+/g, " ");           // numeric annotation glyphs
+  let previous;
+  do { previous = cleaned; cleaned = cleaned.replace(/\([^()]*\)/g, " "); } while (cleaned !== previous); // variations
+  cleaned = cleaned.replace(/(\d+)\.\.\./g, "$1.");   // "12... Nf6" style
+  return cleaned;
+}
+function legalMoveCount(fen) { return new Chess(fen).moves().length; }
+function terminalStateOf(chessGame) {
+  if (chessGame.in_checkmate()) return "checkmate";
+  if (chessGame.in_stalemate()) return "stalemate";
+  return null;
+}
+function uciLineToSan(fen, uciMoves, maxPlies) {
+  const tempGame = new Chess(fen);
+  const sanMoves = [];
+  for (const uciMove of uciMoves.slice(0, maxPlies)) {
+    const playedMove = tempGame.move({ from: uciMove.slice(0, 2), to: uciMove.slice(2, 4), promotion: uciMove[4] || "q" });
+    if (!playedMove) break;
+    sanMoves.push(playedMove.san);
+  }
+  return sanMoves;
+}
+function buildPositionEntry(fen, playedMove) {
+  const chessGame = new Chess(fen);
+  return {
+    fen,
+    sideToMove: chessGame.turn(),
+    fullmoveNumber: parseInt(fen.split(" ")[5], 10) || 1,
+    terminalState: terminalStateOf(chessGame),
+    legalMoveCount: chessGame.moves().length,
+    playedMove,                // move that led to this position (null for the start)
+    evaluation: null,          // White's point of view
+    engineBest: null,          // { uci, san, lineSan[] } for the side to move here
+    moveClass: null,           // grade of playedMove
+    moveAccuracy: null,
+  };
+}
+
+function parseGameInput(inputText) {
+  const trimmedInput = inputText.trim();
+  if (!trimmedInput) throw new Error("Paste a PGN or FEN first.");
+
+  if (FEN_PATTERN.test(trimmedInput)) {
+    const fen = completeFen(trimmedInput);
+    const validation = new Chess().validate_fen(fen);
+    if (!validation.valid) throw new Error("That FEN isn't a legal position: " + validation.error);
+    return { mode: "fen", headers: {}, positions: [buildPositionEntry(fen, null)] };
+  }
+
+  const chessGame = new Chess();
+  const loaded = chessGame.load_pgn(cleanPgnMovetext(trimmedInput), { sloppy: true });
+  if (!loaded) throw new Error("Couldn't read that PGN. Copy the whole PGN from chess.com's Share → PGN tab and try again.");
+  const headers = chessGame.header();
+  const verboseHistory = chessGame.history({ verbose: true });
+  if (!verboseHistory.length) throw new Error("That PGN has no moves to review.");
+
+  const startingFen = headers.FEN ? completeFen(headers.FEN) : "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+  const replayGame = new Chess(startingFen);
+  const positions = [buildPositionEntry(startingFen, null)];
+  for (const historyMove of verboseHistory) {
+    const appliedMove = replayGame.move({ from: historyMove.from, to: historyMove.to, promotion: historyMove.promotion });
+    positions.push(buildPositionEntry(replayGame.fen(), {
+      san: appliedMove.san,
+      uci: appliedMove.from + appliedMove.to + (appliedMove.promotion || ""),
+      from: appliedMove.from,
+      to: appliedMove.to,
+      color: appliedMove.color,
+    }));
+  }
+  return { mode: "pgn", headers, positions };
+}
+
+// ---------- State ----------
+const engine = new StockfishWorkerEngine();
+let engineReadyPromise = null;
+let currentGame = null;
+let currentPositionIndex = 0;
+let boardFlipped = false;
+let reviewRunId = 0;
+const liveEngine = new StockfishWorkerEngine();
+let liveEngineReadyPromise = null;
+let liveAnalysisRunId = 0;
+let variation = null;        // { baseIndex, positions: [game position at baseIndex, ...your moves], cursor }
+let selectedSquare = null;
+let dragState = null;
+
+const elements = {
+  form: document.getElementById("input-form"),
+  input: document.getElementById("game-input"),
+  depthSelect: document.getElementById("depth-select"),
+  sampleButton: document.getElementById("sample-button"),
+  inputError: document.getElementById("input-error"),
+  board: document.getElementById("board"),
+  evalFill: document.getElementById("evalfill"),
+  evalNumber: document.getElementById("evalnum"),
+  topPlayer: document.getElementById("top-player"),
+  bottomPlayer: document.getElementById("bottom-player"),
+  coach: document.getElementById("coach"),
+  summary: document.getElementById("summary"),
+  summaryTitle: document.getElementById("summary-title"),
+  status: document.getElementById("status"),
+  progressFill: document.getElementById("progress-fill"),
+  graph: document.getElementById("graph"),
+  moves: document.getElementById("moves"),
+};
+
+function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[character]));
+}
+function badgeHtml(moveClass) {
+  const classInfo = MOVE_CLASSES[moveClass];
+  return `<span class="badge" style="background:${classInfo.color}" title="${classInfo.label}">${classInfo.symbol}</span>`;
+}
+function moveNumberLabel(positionAfterMove) {
+  // The fullmove counter increments after Black moves, so a Black move belongs to the previous number.
+  const playedMove = positionAfterMove.playedMove;
+  if (playedMove.color === "w") return positionAfterMove.fullmoveNumber + ".";
+  return (positionAfterMove.fullmoveNumber - 1) + "...";
+}
+
+// ---------- Classification ----------
+function gradeMoveAt(positionIndex) {
+  gradeTransition(currentGame.positions[positionIndex - 1], currentGame.positions[positionIndex]);
+}
+function gradeTransition(positionBefore, positionAfter) {
+  if (!positionBefore.evaluation || !positionAfter.evaluation) return;
+  const mover = positionAfter.playedMove.color;
+  const winBefore = mover === "w" ? whiteWinChance(positionBefore.evaluation) : 100 - whiteWinChance(positionBefore.evaluation);
+  const winAfter = mover === "w" ? whiteWinChance(positionAfter.evaluation) : 100 - whiteWinChance(positionAfter.evaluation);
+  const winChanceLoss = Math.max(0, winBefore - winAfter);
+
+  let moveClass;
+  if (positionBefore.legalMoveCount === 1) moveClass = "forced";
+  else if (positionBefore.engineBest && positionBefore.engineBest.uci === positionAfter.playedMove.uci) moveClass = "best";
+  else if (positionAfter.terminalState === "checkmate") moveClass = "best";
+  else if (winChanceLoss < 2) moveClass = "excellent";
+  else if (winChanceLoss < 5) moveClass = "good";
+  else if (winChanceLoss < 10) moveClass = "inaccuracy";
+  else if (winChanceLoss < 20) moveClass = "mistake";
+  else moveClass = "blunder";
+
+  positionAfter.moveClass = moveClass;
+  positionAfter.moveAccuracy = (moveClass === "best" || moveClass === "forced") ? 100 : moveAccuracyFromWinLoss(winChanceLoss);
+}
+
+// ---------- Review run ----------
+async function startReview(inputText) {
+  elements.inputError.hidden = true;
+  let parsedGame;
+  try {
+    parsedGame = parseGameInput(inputText);
+  } catch (error) {
+    elements.inputError.textContent = error.message;
+    elements.inputError.hidden = false;
+    return;
+  }
+
+  reviewRunId += 1;
+  const thisRunId = reviewRunId;
+  await engine.stopCurrentSearch();
+  if (thisRunId !== reviewRunId) return;
+
+  exitVariation();
+  currentGame = parsedGame;
+  currentPositionIndex = parsedGame.positions.length - 1;
+  boardFlipped = false;
+  renderAll();
+
+  try {
+    if (!engineReadyPromise) engineReadyPromise = engine.start();
+    setStatus("Starting Stockfish…", 0);
+    await engineReadyPromise;
+    document.getElementById("engine-name").textContent = engine.loadedBuildName;
+  } catch (error) {
+    setStatus("Stockfish couldn't start in this browser. Try reloading the page.", 0);
+    return;
+  }
+
+  const { depth, movetimeMs } = DEPTH_SETTINGS[elements.depthSelect.value] || DEPTH_SETTINGS.standard;
+  const positions = currentGame.positions;
+  for (let positionIndex = 0; positionIndex < positions.length; positionIndex++) {
+    if (thisRunId !== reviewRunId) return;
+    const position = positions[positionIndex];
+    setStatus(positions.length === 1 ? "Analyzing position…" : `Analyzing move ${positionIndex} of ${positions.length - 1}…`, positionIndex / positions.length);
+
+    try {
+      await analyzePositionEntry(engine, position, depth, movetimeMs);
+    } catch (error) {
+      setStatus("Stockfish stopped unexpectedly. Reload the page and try again.", positionIndex / positions.length);
+      return;
+    }
+    if (thisRunId !== reviewRunId) return;
+    if (positionIndex > 0) gradeMoveAt(positionIndex);
+    renderAll();
+  }
+  setStatus(positions.length === 1 ? "Position analyzed." : `Review complete · ${positions.length - 1} moves`, 1);
+}
+
+// Fills in evaluation and best line for one position. Shared by the game review and your own lines.
+async function analyzePositionEntry(engineInstance, position, depth, movetimeMs) {
+  if (position.terminalState === "checkmate") {
+    position.evaluation = { type: "mate", value: 0, winner: position.sideToMove === "w" ? "b" : "w" };
+    return;
+  }
+  if (position.terminalState === "stalemate") {
+    position.evaluation = { type: "draw", value: 0 };
+    return;
+  }
+  const searchResult = await engineInstance.analyzePosition(position.fen, depth, movetimeMs);
+  const score = searchResult.score || { type: "cp", value: 0 };
+  const whitePerspectiveSign = position.sideToMove === "w" ? 1 : -1;
+  position.evaluation = { type: score.type, value: score.value * whitePerspectiveSign };
+  if (searchResult.bestMoveUci && searchResult.bestMoveUci !== "(none)") {
+    const lineSan = uciLineToSan(position.fen, searchResult.principalVariation.length ? searchResult.principalVariation : [searchResult.bestMoveUci], 8);
+    const bestSan = uciLineToSan(position.fen, [searchResult.bestMoveUci], 1)[0];
+    position.engineBest = { uci: searchResult.bestMoveUci, san: bestSan, lineSan };
+  }
+}
+
+// ---------- Your own line (variation) ----------
+// A second engine evaluates moves you try, so it never waits behind the full-game review.
+async function analyzeVariation() {
+  liveAnalysisRunId += 1;
+  const thisRunId = liveAnalysisRunId;
+  const activeVariation = variation;
+  await liveEngine.stopCurrentSearch();
+  if (thisRunId !== liveAnalysisRunId || !activeVariation) return;
+  try {
+    if (!liveEngineReadyPromise) liveEngineReadyPromise = liveEngine.start();
+    await liveEngineReadyPromise;
+  } catch (error) {
+    return;
+  }
+  const { depth, movetimeMs } = DEPTH_SETTINGS[elements.depthSelect.value] || DEPTH_SETTINGS.standard;
+  for (let variationIndex = 0; variationIndex < activeVariation.positions.length; variationIndex++) {
+    if (thisRunId !== liveAnalysisRunId || variation !== activeVariation) return;
+    const entry = activeVariation.positions[variationIndex];
+    if (!entry.evaluation) {
+      try {
+        await analyzePositionEntry(liveEngine, entry, depth, movetimeMs);
+      } catch (error) {
+        return;
+      }
+      if (thisRunId !== liveAnalysisRunId) return;
+    }
+    if (variationIndex > 0 && !entry.moveClass) gradeTransition(activeVariation.positions[variationIndex - 1], entry);
+    if (variation === activeVariation) renderAll();
+  }
+}
+
+function playedMoveFromChessMove(chessMove) {
+  return {
+    san: chessMove.san,
+    uci: chessMove.from + chessMove.to + (chessMove.promotion || ""),
+    from: chessMove.from,
+    to: chessMove.to,
+    color: chessMove.color,
+  };
+}
+
+function playMoveOnBoard(fromSquare, toSquare, promotionPiece) {
+  selectedSquare = null;
+  const basePosition = viewedPosition();
+  const chessView = new Chess(basePosition.fen);
+  const chessMove = chessView.move({ from: fromSquare, to: toSquare, promotion: promotionPiece || "q" });
+  if (!chessMove) { renderBoard(); return; }
+  const playedMove = playedMoveFromChessMove(chessMove);
+
+  if (!variation) {
+    // Playing the game's own next move just steps forward in the game.
+    const nextGamePosition = currentGame.positions[currentPositionIndex + 1];
+    if (nextGamePosition && nextGamePosition.playedMove.uci === playedMove.uci) { goToPosition(currentPositionIndex + 1); return; }
+    variation = { baseIndex: currentPositionIndex, positions: [currentGame.positions[currentPositionIndex]], cursor: 0 };
+  } else {
+    const nextVariationPosition = variation.positions[variation.cursor + 1];
+    if (nextVariationPosition && nextVariationPosition.playedMove.uci === playedMove.uci) {
+      variation.cursor += 1;
+      renderAll();
+      return;
+    }
+    if (variation.cursor === 0) {
+      const nextGamePosition = currentGame.positions[variation.baseIndex + 1];
+      if (nextGamePosition && nextGamePosition.playedMove.uci === playedMove.uci) { goToPosition(variation.baseIndex + 1); return; }
+    }
+    variation.positions = variation.positions.slice(0, variation.cursor + 1);
+  }
+  variation.positions.push(buildPositionEntry(chessView.fen(), playedMove));
+  variation.cursor = variation.positions.length - 1;
+  renderAll();
+  analyzeVariation();
+}
+
+function playBestMoveInstead() {
+  const previousPosition = viewedPreviousPosition();
+  if (!previousPosition || !previousPosition.engineBest) return;
+  const bestMoveUci = previousPosition.engineBest.uci;
+  stepBackward();
+  playMoveOnBoard(bestMoveUci.slice(0, 2), bestMoveUci.slice(2, 4), bestMoveUci[4]);
+}
+
+function exitVariation() {
+  if (variation) {
+    variation = null;
+    liveAnalysisRunId += 1;
+    liveEngine.stopCurrentSearch();
+  }
+  selectedSquare = null;
+}
+
+function viewedPosition() {
+  return variation ? variation.positions[variation.cursor] : currentGame.positions[currentPositionIndex];
+}
+function viewedPreviousPosition() {
+  if (variation) {
+    if (variation.cursor > 0) return variation.positions[variation.cursor - 1];
+    return variation.baseIndex > 0 ? currentGame.positions[variation.baseIndex - 1] : null;
+  }
+  return currentPositionIndex > 0 ? currentGame.positions[currentPositionIndex - 1] : null;
+}
+function viewedIsLineEnd() {
+  return variation ? variation.cursor === variation.positions.length - 1 : currentPositionIndex === currentGame.positions.length - 1;
+}
+function stepBackward() {
+  selectedSquare = null;
+  if (variation) {
+    if (variation.cursor > 0) { variation.cursor -= 1; return; }
+    const previousGameIndex = Math.max(0, variation.baseIndex - 1);
+    exitVariation();
+    currentPositionIndex = previousGameIndex;
+    return;
+  }
+  currentPositionIndex = Math.max(0, currentPositionIndex - 1);
+}
+function stepForward() {
+  selectedSquare = null;
+  if (variation) {
+    variation.cursor = Math.min(variation.positions.length - 1, variation.cursor + 1);
+    return;
+  }
+  currentPositionIndex = Math.min(currentGame.positions.length - 1, currentPositionIndex + 1);
+}
+
+function variationBarHtml() {
+  const basePosition = currentGame.positions[variation.baseIndex];
+  const baseLabel = basePosition.playedMove ? `after ${moveNumberLabel(basePosition)} ${basePosition.playedMove.san}` : "from the start";
+  let movesHtml = "";
+  for (let variationIndex = 1; variationIndex < variation.positions.length; variationIndex++) {
+    const entry = variation.positions[variationIndex];
+    const showNumber = variationIndex === 1 || entry.playedMove.color === "w";
+    const label = (showNumber ? moveNumberLabel(entry) + " " : "") + entry.playedMove.san;
+    const badge = entry.moveClass ? badgeHtml(entry.moveClass) : "";
+    movesHtml += `<button type="button" class="mv${variationIndex === variation.cursor ? " active" : ""}" data-var-index="${variationIndex}">${badge}<span>${escapeHtml(label)}</span></button>`;
+  }
+  return `<div class="var-bar"><div class="var-head"><span>Your line ${escapeHtml(baseLabel)}</span><button type="button" data-action="back-to-game">Back to game</button></div><div class="var-moves">${movesHtml}</div></div>`;
+}
+
+function setStatus(text, fraction) {
+  elements.status.textContent = text;
+  elements.progressFill.style.width = Math.round(fraction * 100) + "%";
+}
+
+// ---------- Rendering ----------
+function renderAll() {
+  renderPlayers();
+  renderBoard();
+  renderEvalBar();
+  renderCoach();
+  renderSummary();
+  renderGraph();
+  renderMoveList();
+}
+
+function renderPlayers() {
+  const headers = currentGame.headers;
+  const playerHtml = (color) => {
+    const name = color === "w" ? (headers.White || "White") : (headers.Black || "Black");
+    const elo = color === "w" ? headers.WhiteElo : headers.BlackElo;
+    const pieceMark = color === "w" ? "○" : "●";
+    return `${pieceMark} ${escapeHtml(name)} ${elo ? `<span class="elo">(${escapeHtml(elo)})</span>` : ""}`;
+  };
+  elements.topPlayer.innerHTML = playerHtml(boardFlipped ? "w" : "b");
+  elements.bottomPlayer.innerHTML = playerHtml(boardFlipped ? "b" : "w");
+}
+
+function squareToGridPosition(squareName) {
+  const fileIndex = FILES.indexOf(squareName[0]);
+  const rankIndex = parseInt(squareName[1], 10) - 1;
+  const column = boardFlipped ? 7 - fileIndex : fileIndex;
+  const row = boardFlipped ? rankIndex : 7 - rankIndex;
+  return { column, row };
+}
+
+function arrowSvg(fromSquare, toSquare, color) {
+  const fromPosition = squareToGridPosition(fromSquare);
+  const toPosition = squareToGridPosition(toSquare);
+  const startX = fromPosition.column + 0.5, startY = fromPosition.row + 0.5;
+  const endX = toPosition.column + 0.5, endY = toPosition.row + 0.5;
+  const deltaX = endX - startX, deltaY = endY - startY;
+  const length = Math.hypot(deltaX, deltaY);
+  const unitX = deltaX / length, unitY = deltaY / length;
+  const perpendicularX = -unitY, perpendicularY = unitX;
+  const shaftHalfWidth = 0.09, headHalfWidth = 0.24, headLength = 0.38;
+  const shaftEndX = endX - unitX * headLength, shaftEndY = endY - unitY * headLength;
+  const tipX = endX - unitX * 0.12, tipY = endY - unitY * 0.12;
+  const points = [
+    [startX + perpendicularX * shaftHalfWidth, startY + perpendicularY * shaftHalfWidth],
+    [shaftEndX + perpendicularX * shaftHalfWidth, shaftEndY + perpendicularY * shaftHalfWidth],
+    [shaftEndX + perpendicularX * headHalfWidth, shaftEndY + perpendicularY * headHalfWidth],
+    [tipX, tipY],
+    [shaftEndX - perpendicularX * headHalfWidth, shaftEndY - perpendicularY * headHalfWidth],
+    [shaftEndX - perpendicularX * shaftHalfWidth, shaftEndY - perpendicularY * shaftHalfWidth],
+    [startX - perpendicularX * shaftHalfWidth, startY - perpendicularY * shaftHalfWidth],
+  ].map((point) => point.map((value) => value.toFixed(3)).join(",")).join(" ");
+  return `<polygon points="${points}" fill="${color}" opacity="0.82"/>`;
+}
+
+function renderBoard() {
+  if (dragState) return; // re-rendering mid-drag would detach the piece under the pointer
+  const position = viewedPosition();
+  const chessView = new Chess(position.fen);
+  const boardRows = chessView.board(); // rank 8 first
+  const sideToMove = chessView.turn();
+  const playedMove = position.playedMove;
+  const targetSquares = selectedSquare ? chessView.moves({ square: selectedSquare, verbose: true }).map((legalMove) => legalMove.to) : [];
+  let squaresHtml = "";
+  for (let row = 0; row < 8; row++) {
+    for (let column = 0; column < 8; column++) {
+      const fileIndex = boardFlipped ? 7 - column : column;
+      const rankIndex = boardFlipped ? row : 7 - row;
+      const squareName = FILES[fileIndex] + (rankIndex + 1);
+      const isLightSquare = (fileIndex + rankIndex) % 2 === 1;
+      const piece = boardRows[7 - rankIndex][fileIndex];
+      const isHighlighted = playedMove && (playedMove.from === squareName || playedMove.to === squareName);
+      let innerHtml = "";
+      if (column === 0) innerHtml += `<span class="coord rank">${rankIndex + 1}</span>`;
+      if (row === 7) innerHtml += `<span class="coord file">${FILES[fileIndex]}</span>`;
+      const isTarget = targetSquares.includes(squareName);
+      if (piece) innerHtml += `<span class="piece ${piece.color}${piece.color === sideToMove ? " movable" : ""}">${PIECE_GLYPHS[piece.type]}</span>`;
+      if (isTarget && !piece) innerHtml += `<span class="target-dot"></span>`;
+      if (playedMove && playedMove.to === squareName && position.moveClass) {
+        const classInfo = MOVE_CLASSES[position.moveClass];
+        innerHtml += `<span class="sq-badge" style="background:${classInfo.color}" title="${classInfo.label}">${classInfo.symbol}</span>`;
+      }
+      const squareClasses = ["sq", isLightSquare ? "l" : "d"];
+      if (isHighlighted) squareClasses.push("hl");
+      if (squareName === selectedSquare) squareClasses.push("sel");
+      if (isTarget && piece) squareClasses.push("capture");
+      squaresHtml += `<div class="${squareClasses.join(" ")}" data-square="${squareName}">${innerHtml}</div>`;
+    }
+  }
+
+  // Arrow logic: after a non-best move, show what should have been played; at the end of the
+  // game or of your own line, show the engine's suggestion for the side to move.
+  let arrowsHtml = "";
+  const positionBefore = viewedPreviousPosition();
+  const playedWasNotBest = position.moveClass && !["best", "forced"].includes(position.moveClass);
+  if (playedWasNotBest && positionBefore && positionBefore.engineBest) {
+    arrowsHtml += arrowSvg(positionBefore.engineBest.uci.slice(0, 2), positionBefore.engineBest.uci.slice(2, 4), "var(--c-best)");
+  } else if (viewedIsLineEnd() && position.engineBest) {
+    arrowsHtml += arrowSvg(position.engineBest.uci.slice(0, 2), position.engineBest.uci.slice(2, 4), "var(--accent)");
+  }
+  elements.board.innerHTML = squaresHtml + `<svg class="arrows" viewBox="0 0 8 8" aria-hidden="true">${arrowsHtml}</svg>`;
+}
+
+function renderEvalBar() {
+  const position = viewedPosition();
+  const whiteChance = whiteWinChance(position.evaluation);
+  elements.evalFill.style.height = whiteChance + "%";
+  elements.evalFill.style.top = boardFlipped ? "0" : "auto";
+  elements.evalFill.style.bottom = boardFlipped ? "auto" : "0";
+  const label = formatEvaluation(position.evaluation);
+  const whiteIsAhead = whiteChance >= 50;
+  // Label sits at the edge of whichever side is ahead, in a color readable on that side's fill.
+  const labelAtBottom = whiteIsAhead !== boardFlipped;
+  elements.evalNumber.textContent = label.replace(/^\+/, "");
+  elements.evalNumber.style.top = labelAtBottom ? "auto" : "4px";
+  elements.evalNumber.style.bottom = labelAtBottom ? "4px" : "auto";
+  elements.evalNumber.style.color = whiteIsAhead ? "var(--graph-dark)" : "var(--graph-light)";
+}
+
+function renderCoach() {
+  const position = viewedPosition();
+  const evalTag = `<span class="evaltag">${formatEvaluation(position.evaluation)}</span>`;
+  let html = variation ? variationBarHtml() : "";
+
+  if (!position.playedMove) {
+    const title = currentGame.mode === "fen" ? "Pasted position" : "Starting position";
+    html += `<div class="verdict">${title}${evalTag}</div>`;
+    if (position.engineBest) {
+      html += `<p>Best for ${position.sideToMove === "w" ? "White" : "Black"}: <strong>${escapeHtml(position.engineBest.san)}</strong></p>`;
+      html += `<div class="line">${escapeHtml(position.engineBest.lineSan.join(" "))}</div>`;
+    } else if (position.terminalState) {
+      html += `<p>${position.terminalState === "checkmate" ? "Checkmate." : "Stalemate."}</p>`;
+    } else {
+      html += `<p>Waiting for Stockfish…</p>`;
+    }
+    if (currentGame.mode === "fen" && !variation) html += `<p>Paste the game's PGN to grade every move.</p>`;
+    elements.coach.innerHTML = html;
+    return;
+  }
+
+  const playedMove = position.playedMove;
+  const positionBefore = viewedPreviousPosition();
+  const moveText = `${moveNumberLabel(position)} ${playedMove.san}`;
+  if (!position.moveClass) {
+    html += `<div class="verdict">${escapeHtml(moveText)}${evalTag}</div><p>Grading this move…</p>`;
+    elements.coach.innerHTML = html;
+    return;
+  }
+  const classInfo = MOVE_CLASSES[position.moveClass];
+  const verdictText = {
+    best: `${playedMove.san} is the best move`,
+    excellent: `${playedMove.san} is excellent`,
+    good: `${playedMove.san} is good`,
+    inaccuracy: `${playedMove.san} is an inaccuracy`,
+    mistake: `${playedMove.san} is a mistake`,
+    blunder: `${playedMove.san} is a blunder`,
+    forced: `${playedMove.san} was the only legal move`,
+  }[position.moveClass];
+  html += `<div class="verdict">${badgeHtml(position.moveClass)}<span>${escapeHtml(moveNumberLabel(position))} ${escapeHtml(verdictText)}</span>${evalTag}</div>`;
+
+  if (position.terminalState === "checkmate") {
+    html += `<p>Checkmate.</p>`;
+  } else if (position.terminalState === "stalemate") {
+    html += `<p>Stalemate. The game is drawn.</p>`;
+  }
+  if (!["best", "forced"].includes(position.moveClass) && positionBefore.engineBest) {
+    html += `<p>Best was <strong>${escapeHtml(positionBefore.engineBest.san)}</strong> (${formatEvaluation(positionBefore.evaluation)}), shown by the green arrow.</p>`;
+    html += `<div class="line">${escapeHtml(positionBefore.engineBest.lineSan.join(" "))}</div>`;
+    html += `<button type="button" class="primary play-best" data-action="play-best">Play ${escapeHtml(positionBefore.engineBest.san)} instead</button>`;
+  } else if (position.engineBest) {
+    html += `<p>Engine continues: </p><div class="line">${escapeHtml(position.engineBest.lineSan.join(" "))}</div>`;
+  }
+  if (classInfo && position.moveAccuracy !== null && !["best", "forced"].includes(position.moveClass)) {
+    html += `<p>Move accuracy ${position.moveAccuracy.toFixed(0)}%</p>`;
+  }
+  elements.coach.innerHTML = html;
+}
+
+function renderSummary() {
+  if (currentGame.mode === "fen") {
+    elements.summaryTitle.textContent = "Position";
+    elements.summary.innerHTML = `<p class="status">A FEN has no move history. Paste the PGN for accuracy and move grades.</p>`;
+    return;
+  }
+  const headers = currentGame.headers;
+  const resultText = headers.Result && headers.Result !== "*" ? ` · ${headers.Result}` : "";
+  elements.summaryTitle.textContent = "Summary" + resultText;
+
+  const accuracyByColor = { w: [], b: [] };
+  const countsByColor = { w: {}, b: {} };
+  for (const position of currentGame.positions.slice(1)) {
+    if (!position.moveClass) continue;
+    const color = position.playedMove.color;
+    accuracyByColor[color].push(position.moveAccuracy);
+    countsByColor[color][position.moveClass] = (countsByColor[color][position.moveClass] || 0) + 1;
+  }
+  const accuracyText = (color) => { const value = gameAccuracy(accuracyByColor[color]); return value === null ? "–" : value.toFixed(1); };
+  let html = `<table><thead><tr><th></th><th>${escapeHtml(headers.White || "White")}</th><th>${escapeHtml(headers.Black || "Black")}</th></tr></thead><tbody>`;
+  html += `<tr class="acc"><td>Accuracy</td><td>${accuracyText("w")}</td><td>${accuracyText("b")}</td></tr>`;
+  for (const moveClass of MOVE_CLASS_ORDER) {
+    const whiteCount = countsByColor.w[moveClass] || 0;
+    const blackCount = countsByColor.b[moveClass] || 0;
+    if (moveClass === "forced" && !whiteCount && !blackCount) continue;
+    const countCell = (color, count) =>
+      `<td class="cnt"><button type="button" data-jump-class="${moveClass}" data-jump-color="${color}" ${count ? "" : "disabled"} aria-label="Jump to next ${MOVE_CLASSES[moveClass].label} by ${color === "w" ? "White" : "Black"}">${count}</button></td>`;
+    html += `<tr><td><span class="cls-label">${badgeHtml(moveClass)}${MOVE_CLASSES[moveClass].label}</span></td>${countCell("w", whiteCount)}${countCell("b", blackCount)}</tr>`;
+  }
+  html += `</tbody></table>`;
+  elements.summary.innerHTML = html;
+}
+
+function renderGraph() {
+  const positions = currentGame.positions;
+  const svg = elements.graph;
+  const width = Math.max(svg.clientWidth, 200);
+  const height = 110;
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  const lastIndex = Math.max(positions.length - 1, 1);
+  const xFor = (index) => (index / lastIndex) * width;
+  const yFor = (whiteChance) => (1 - whiteChance / 100) * height;
+
+  const analyzedPoints = [];
+  for (let index = 0; index < positions.length; index++) {
+    if (!positions[index].evaluation) break;
+    analyzedPoints.push([xFor(index), yFor(whiteWinChance(positions[index].evaluation))]);
+  }
+  let html = `<rect x="0" y="0" width="${width}" height="${height}" fill="var(--graph-dark)"/>`;
+  if (analyzedPoints.length) {
+    const lastPoint = analyzedPoints[analyzedPoints.length - 1];
+    const linePath = analyzedPoints.map((point, index) => (index ? "L" : "M") + point[0].toFixed(1) + "," + point[1].toFixed(1)).join(" ");
+    html += `<path d="${linePath} L${lastPoint[0].toFixed(1)},${height} L0,${height} Z" fill="var(--graph-light)"/>`;
+  }
+  html += `<line x1="0" y1="${height / 2}" x2="${width}" y2="${height / 2}" stroke="var(--c-forced)" stroke-width="1" stroke-dasharray="3 3" opacity="0.7"/>`;
+  const markerIndex = variation ? variation.baseIndex : currentPositionIndex;
+  html += `<line x1="${xFor(markerIndex)}" y1="0" x2="${xFor(markerIndex)}" y2="${height}" stroke="var(--accent)" stroke-width="2"/>`;
+  for (let index = 1; index < positions.length; index++) {
+    const moveClass = positions[index].moveClass;
+    if (!["inaccuracy", "mistake", "blunder"].includes(moveClass)) continue;
+    const point = [xFor(index), yFor(whiteWinChance(positions[index].evaluation))];
+    html += `<circle cx="${point[0].toFixed(1)}" cy="${point[1].toFixed(1)}" r="4" fill="${MOVE_CLASSES[moveClass].color}" stroke="var(--surface)" stroke-width="1.5"/>`;
+  }
+  svg.innerHTML = html;
+}
+
+function renderMoveList() {
+  const positions = currentGame.positions;
+  if (positions.length === 1) {
+    elements.moves.innerHTML = `<p class="status" style="padding:8px 4px;margin:0">No moves in a FEN.</p>`;
+    return;
+  }
+  const moveButton = (positionIndex) => {
+    const position = positions[positionIndex];
+    if (!position) return "";
+    const badge = position.moveClass ? badgeHtml(position.moveClass) : "";
+    let stateClass = "";
+    if (!variation && positionIndex === currentPositionIndex) stateClass = " active";
+    else if (variation && positionIndex === variation.baseIndex) stateClass = " base";
+    return `<button type="button" class="mv${stateClass}" data-index="${positionIndex}">${badge}<span>${escapeHtml(position.playedMove.san)}</span></button>`;
+  };
+  let rowsHtml = "";
+  let positionIndex = 1;
+  // If the game starts with Black to move (custom FEN), the first row has an empty White cell.
+  if (positions[1].playedMove.color === "b") {
+    rowsHtml += `<tr><td class="num">${positions[1].fullmoveNumber - 1}.</td><td></td><td>${moveButton(1)}</td></tr>`;
+    positionIndex = 2;
+  }
+  for (; positionIndex < positions.length; positionIndex += 2) {
+    const moveNumber = positions[positionIndex].fullmoveNumber;
+    rowsHtml += `<tr><td class="num">${moveNumber}.</td><td>${moveButton(positionIndex)}</td><td>${moveButton(positionIndex + 1)}</td></tr>`;
+  }
+  elements.moves.innerHTML = `<table><tbody>${rowsHtml}</tbody></table>`;
+  const activeButton = elements.moves.querySelector(".mv.active, .mv.base");
+  if (activeButton) {
+    // Scroll only the move list, never the page.
+    const listBox = elements.moves.getBoundingClientRect();
+    const buttonBox = activeButton.getBoundingClientRect();
+    if (buttonBox.top < listBox.top) elements.moves.scrollTop -= listBox.top - buttonBox.top + 8;
+    else if (buttonBox.bottom > listBox.bottom) elements.moves.scrollTop += buttonBox.bottom - listBox.bottom + 8;
+  }
+}
+
+// ---------- Navigation ----------
+function goToPosition(positionIndex) {
+  if (!currentGame) return;
+  exitVariation();
+  currentPositionIndex = Math.max(0, Math.min(currentGame.positions.length - 1, positionIndex));
+  renderAll();
+}
+document.getElementById("nav-first").addEventListener("click", () => goToPosition(0));
+document.getElementById("nav-prev").addEventListener("click", () => { stepBackward(); renderAll(); });
+document.getElementById("nav-next").addEventListener("click", () => { stepForward(); renderAll(); });
+
+// Board input: click a piece then a square, or drag the piece.
+function squareFromPointer(event) {
+  const box = elements.board.getBoundingClientRect();
+  const column = Math.floor(((event.clientX - box.left) / box.width) * 8);
+  const row = Math.floor(((event.clientY - box.top) / box.height) * 8);
+  if (column < 0 || column > 7 || row < 0 || row > 7) return null;
+  const fileIndex = boardFlipped ? 7 - column : column;
+  const rankIndex = boardFlipped ? row : 7 - row;
+  return FILES[fileIndex] + (rankIndex + 1);
+}
+function legalTargetsFrom(square) {
+  return new Chess(viewedPosition().fen).moves({ square, verbose: true }).map((legalMove) => legalMove.to);
+}
+elements.board.addEventListener("pointerdown", (event) => {
+  if (!currentGame || event.button !== 0) return;
+  const square = squareFromPointer(event);
+  if (!square) return;
+  if (selectedSquare && selectedSquare !== square && legalTargetsFrom(selectedSquare).includes(square)) {
+    playMoveOnBoard(selectedSquare, square);
+    return;
+  }
+  const chessView = new Chess(viewedPosition().fen);
+  const piece = chessView.get(square);
+  if (piece && piece.color === chessView.turn()) {
+    selectedSquare = square;
+    renderBoard();
+    const pieceElement = elements.board.querySelector(`[data-square="${square}"] .piece`);
+    dragState = { fromSquare: square, startX: event.clientX, startY: event.clientY, pieceElement, moved: false };
+    elements.board.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  } else {
+    selectedSquare = null;
+    renderBoard();
+  }
+});
+elements.board.addEventListener("pointermove", (event) => {
+  if (!dragState || !dragState.pieceElement) return;
+  const deltaX = event.clientX - dragState.startX;
+  const deltaY = event.clientY - dragState.startY;
+  if (!dragState.moved && Math.hypot(deltaX, deltaY) < 4) return;
+  dragState.moved = true;
+  dragState.pieceElement.classList.add("dragging");
+  dragState.pieceElement.style.transform = `translate(${deltaX}px, ${deltaY}px)`;
+});
+elements.board.addEventListener("pointerup", (event) => {
+  if (!dragState) return;
+  const { fromSquare, moved } = dragState;
+  dragState = null;
+  const dropSquare = squareFromPointer(event);
+  if (moved && dropSquare && dropSquare !== fromSquare && legalTargetsFrom(fromSquare).includes(dropSquare)) {
+    playMoveOnBoard(fromSquare, dropSquare);
+    return;
+  }
+  renderBoard(); // snaps a dragged piece back; the piece stays selected for click-to-move
+});
+elements.board.addEventListener("pointercancel", () => { dragState = null; renderBoard(); });
+
+elements.coach.addEventListener("click", (event) => {
+  const actionButton = event.target.closest("[data-action]");
+  if (actionButton && actionButton.dataset.action === "back-to-game") {
+    goToPosition(variation ? variation.baseIndex : currentPositionIndex);
+    return;
+  }
+  if (actionButton && actionButton.dataset.action === "play-best") {
+    playBestMoveInstead();
+    return;
+  }
+  const variationButton = event.target.closest("[data-var-index]");
+  if (variationButton && variation) {
+    variation.cursor = parseInt(variationButton.dataset.varIndex, 10);
+    selectedSquare = null;
+    renderAll();
+  }
+});
+document.getElementById("nav-last").addEventListener("click", () => goToPosition(currentGame.positions.length - 1));
+document.getElementById("nav-flip").addEventListener("click", () => { boardFlipped = !boardFlipped; renderAll(); });
+elements.moves.addEventListener("click", (event) => {
+  const button = event.target.closest(".mv");
+  if (button) goToPosition(parseInt(button.dataset.index, 10));
+});
+elements.summary.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-jump-class]");
+  if (!button) return;
+  const positions = currentGame.positions;
+  const matches = (index) => positions[index].moveClass === button.dataset.jumpClass && positions[index].playedMove.color === button.dataset.jumpColor;
+  for (let offset = 1; offset < positions.length; offset++) {
+    const index = ((currentPositionIndex - 1 + offset) % (positions.length - 1)) + 1;
+    if (matches(index)) { goToPosition(index); return; }
+  }
+});
+elements.graph.addEventListener("click", (event) => {
+  const box = elements.graph.getBoundingClientRect();
+  const fraction = (event.clientX - box.left) / box.width;
+  goToPosition(Math.round(fraction * (currentGame.positions.length - 1)));
+});
+document.addEventListener("keydown", (event) => {
+  if (event.target.closest("textarea, select, input")) return;
+  if (!currentGame) return;
+  if (event.key === "ArrowLeft") { stepBackward(); renderAll(); event.preventDefault(); }
+  else if (event.key === "ArrowRight") { stepForward(); renderAll(); event.preventDefault(); }
+  else if (event.key === "Home") { goToPosition(0); event.preventDefault(); }
+  else if (event.key === "End") { goToPosition(currentGame.positions.length - 1); event.preventDefault(); }
+});
+window.addEventListener("resize", () => { if (currentGame) renderGraph(); });
+
+elements.form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  startReview(elements.input.value);
+});
+elements.sampleButton.addEventListener("click", () => {
+  elements.input.value = SAMPLE_PGN;
+  startReview(SAMPLE_PGN);
+});
+
+// Open in a working state with a classic example game, clearly labeled by its own headers.
+elements.input.value = SAMPLE_PGN;
+startReview(SAMPLE_PGN);
+</script>
+</body>
+</html>
